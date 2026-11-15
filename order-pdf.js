@@ -108,6 +108,7 @@ body { font-family: 'Noto Sans Georgian', 'GLSans', Arial, sans-serif; color: #0
 .addr { margin-top: 12px; background: #F4F7FF; border-radius: 10px; padding: 10px 13px; display: flex; gap: 10px; align-items: baseline; }
 .addr b { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: #1D4ED8; font-weight: 800; white-space: nowrap; }
 .addr span { font-size: 13px; font-weight: 700; }
+.addr a { color: #1D4ED8; }
 table { width: 100%; border-collapse: collapse; margin-top: 16px; }
 thead { display: table-header-group; }
 thead th { background: #172554; color: #fff; font-size: 10px; font-weight: 700; text-align: left; padding: 7px 8px; }
@@ -150,7 +151,7 @@ th.r { text-align: right; }
     </dl></div>
   </div>
 
-  <div class="addr"><b>მიწოდების მისამართი</b><span>${esc(order.address || '—')}</span></div>
+  <div class="addr"><b>მიწოდების მისამართი</b><span>${esc(order.address || '—')}${order.location ? ` · <a href="${esc(order.location.link)}">📍 Google Maps</a>` : ''}</span></div>
 
   <table>
     <thead><tr><th>#</th><th>ფოტო</th><th>პროდუქტი</th><th class="r">რაოდ.</th><th class="r">ფასი</th><th class="r">ჯამი</th></tr></thead>

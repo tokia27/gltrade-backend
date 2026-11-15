@@ -43,6 +43,15 @@ async function tgDocument(buffer, filename, caption) {
     return data;
 }
 
+// რუკაზე დასმული პინი -> { lat, lng, link } (მხოლოდ სწორი კოორდინატები)
+function pickLocation(o) {
+    const src = (o.buyer && typeof o.buyer === 'object') ? o.buyer : o;
+    const lat = Number(src.lat), lng = Number(src.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) return null;
+    const la = lat.toFixed(6), ln = lng.toFixed(6);
+    return { lat: Number(la), lng: Number(ln), link: `https://www.google.com/maps?q=${la},${ln}` };
+}
+
 function normalizeOrder(body) {
     const o = body && typeof body === 'object' ? body : {};
     const cart = Array.isArray(o.cart) ? o.cart : [];
@@ -54,6 +63,7 @@ function normalizeOrder(body) {
         email: o.email || '',
         account: o.account || '',
         buyer: o.buyer && typeof o.buyer === 'object' ? o.buyer : null,
+        location: pickLocation(o),
         cart,
         totalSum: o.totalSum != null ? Number(o.totalSum) : cart.reduce((s, it) => s + (Number(it.price) || 0) * qtyOf(it), 0)
     };
@@ -74,6 +84,7 @@ function summaryText(o) {
     }
     if (o.email) lines.push(`✉️ ${h(o.email)}`);
     lines.push(`📍 <b>მისამართი:</b> ${h(o.address)}`);
+    if (o.location) lines.push(`🗺️ <a href="${o.location.link}">ლოკაცია Google Maps-ზე</a>`);
     lines.push('');
     lines.push(`📦 ${o.cart.length} დასახელება · ${o.cart.reduce((s, it) => s + qtyOf(it), 0)} ერთეული`);
     lines.push(`💰 <b>სულ გადასახდელი: ${money(o.totalSum)} ₾</b>`);
@@ -124,6 +135,12 @@ async function handleCheckout(req, res) {
         return res.status(500).json({ success: false, message: `Telegram Error: ${err.message}` });
     }
 
+    // რუკის პინი — Telegram-ში ცალკე ლოკაციად (დაჭერით იხსნება რუკა)
+    if (o.location) {
+        try { await tg('sendLocation', { latitude: o.location.lat, longitude: o.location.lng }); }
+        catch (e) { console.error('⚠️ ლოკაცია ვერ გაიგზავნა:', e.message); }
+    }
+
     // მომხმარებელს პასუხი მაშინვე მიდის — PDF-ს ლოდინი არ სჭირდება
     res.status(200).json({ success: true, message: 'შეკვეთა გაიგზავნა!' });
 
@@ -141,4 +158,4 @@ async function handleCheckout(req, res) {
     }
 }
 
-module.exports = { handleCheckout, normalizeOrder, summaryText, tbilisiDate };
+module.exports = { handleCheckout, normalizeOrder, pickLocation, summaryText, tbilisiDate };
