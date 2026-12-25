@@ -83,8 +83,15 @@ function itemsText(o) {
     return chunks;
 }
 
+// როლი, რომელსაც ყოველ შეკვეთაზე ვახსენებთ (წითელი ნიშანი + ტელეფონზე შეტყობინება)
+// Render → Environment → DISCORD_ORDER_ROLE_ID = როლის ID (Discord-ში: Copy Role ID)
+const roleId = () => { const v = String(process.env.DISCORD_ORDER_ROLE_ID || '').trim(); return /^\d{5,25}$/.test(v) ? v : ''; };
+
 async function sendSummary(o) {
-    await post({ embeds: [summaryEmbed(o)] });
+    const id = roleId();
+    // ტექსტი ცალკეა, რომ შეტყობინებაში (ტელეფონზეც) ჩანდეს — მარტო ბარათს Discord ცუდად აჩვენებს
+    const content = `${id ? `<@&${id}> ` : ''}🛍️ **ახალი შეკვეთა ${md(o.orderId)}** · ${money(o.totalSum)} ₾`;
+    await post({ content, embeds: [summaryEmbed(o)], allowed_mentions: { parse: [], roles: id ? [id] : [] } });
 }
 
 // files: [{ buffer, name, type }] — Discord-ის ზღვარი სერვერის ბუსტის გარეშე 10 MB
