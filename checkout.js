@@ -73,7 +73,9 @@ function normalizeOrder(body) {
 
 function summaryText(o) {
     const b = o.buyer;
-    const lines = [`🛍️ <b>ახალი შეკვეთა ${h(o.orderId)}</b>`, ''];
+    const lines = [`🛍️ <b>ახალი შეკვეთა ${h(o.orderId)}</b>`];
+    if (o.siteOrderId) lines.push(`<i>საიტის №: ${h(o.siteOrderId)}</i>`);
+    lines.push('');
     if (b && b.buyerType === 'company') {
         lines.push(`🏢 <b>იურიდიული პირი:</b> ${h(b.companyName)} · ს/კ ${h(b.companyId)}`);
         if (b.contactName) lines.push(`👤 საკონტაქტო პირი: ${h(b.contactName)}`);
@@ -129,6 +131,9 @@ async function handleCheckout(req, res) {
     const useTg = tgEnabled(), useDc = discord.enabled();
     // შეკვეთის რიგითი ნომერი (261225-001) — პარალელურად, მომხმარებელს არ აყოვნებს
     const numberPromise = nextOrderNumber();
+    // ნომერი თუ GitHub-იდან ვერ მოვიდა 7 წამში — მაინც ვაგრძელებთ საიტის ნომრით
+    const num = await Promise.race([numberPromise, new Promise(res => setTimeout(() => res(null), 7000))]);
+    if (num) { o.siteOrderId = o.orderId; o.orderId = num.code; }
     if (!useTg && !useDc) {
         console.error('❌ არც Telegram და არც Discord არ არის მითითებული');
         return res.status(500).json({ success: false, message: 'შეკვეთის მიღება დროებით ვერ ხერხდება' });
@@ -158,12 +163,12 @@ async function handleCheckout(req, res) {
 
     // 2) ფაილები ფონურ რეჟიმში: შეკვეთის PDF + ინვოისი (PDF და Excel)
     const started = Date.now();
-    const num = await numberPromise;
-    const base = fileBase(num, o);
+    const n2 = num || await numberPromise;
+    const base = fileBase(n2, o);
     const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
     let pdf = null, invPdf = null, invXlsx = null, inv = null;
-    try { inv = buildInvoice(o, num); } catch (e) { console.error('⚠️ ინვოისის მონაცემები ვერ შედგა:', e.message); }
+    try { inv = buildInvoice(o, n2); } catch (e) { console.error('⚠️ ინვოისის მონაცემები ვერ შედგა:', e.message); }
     let browser = null;
     try {
         browser = await launchBrowser();
@@ -193,7 +198,7 @@ async function handleCheckout(req, res) {
         try {
             if (!pdf) throw new Error('no pdf');
             await sendPdfTelegram(o, pdf, orderName);
-            console.log(`✅ PDF → Telegram (${num.code}, ${Math.round(pdf.length / 1024)} KB, ${Date.now() - started} ms)`);
+            console.log(`✅ PDF → Telegram (${n2.code}, ${Math.round(pdf.length / 1024)} KB, ${Date.now() - started} ms)`);
         } catch (err) {
             if (pdf) console.error('⚠️ PDF Telegram-ში ვერ გაიგზავნა:', err.message);
             try {
@@ -209,7 +214,7 @@ async function handleCheckout(req, res) {
     if (dcOk) {
         try {
             await discord.sendPdf(o, pdf, orderName);
-            console.log(`✅ PDF → Discord (${num.code})`);
+            console.log(`✅ PDF → Discord (${n2.code})`);
         } catch (err) {
             console.error('⚠️ PDF Discord-ში ვერ გაიგზავნა:', err.message);
             try { await discord.sendItems(o, 'PDF ვერ გაიგზავნა'); }
@@ -220,7 +225,7 @@ async function handleCheckout(req, res) {
             catch (err) { console.error('⚠️ ინვოისი Discord-ში ვერ გაიგზავნა:', err.message); }
         }
     }
-    if (!invoiceFiles.length) console.error(`❌ ინვოისი ვერ შეიქმნა (${num.code})`);
+    if (!invoiceFiles.length) console.error(`❌ ინვოისი ვერ შეიქმნა (${n2.code})`);
 }
 
 module.exports = { handleCheckout, normalizeOrder, pickLocation, summaryText, tbilisiDate };

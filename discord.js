@@ -64,7 +64,7 @@ function summaryEmbed(o) {
             url: o.location.link,
             fields: [{ name: '📍 მიტანის ლოკაცია', value: `**[🗺️ რუკაზე გახსნა](${o.location.link})**\n${o.location.lat}, ${o.location.lng}` }]
         } : {}),
-        footer: { text: o.date ? String(o.date) : '' }
+        footer: { text: [o.siteOrderId ? `საიტის №: ${o.siteOrderId}` : '', o.date ? String(o.date) : ''].filter(Boolean).join(' · ') }
     };
 }
 

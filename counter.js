@@ -29,7 +29,8 @@ async function gh(method, path, body) {
             'User-Agent': 'gltrade-orders',
             ...(body ? { 'Content-Type': 'application/json' } : {})
         },
-        body: body ? JSON.stringify(body) : undefined
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(6000)
     });
     const data = await res.json().catch(() => ({}));
     return { status: res.status, ok: res.ok, data };
