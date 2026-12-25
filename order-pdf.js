@@ -175,30 +175,48 @@ th.r { text-align: right; }
 </div></body></html>`;
 }
 
-async function renderOrderPdf(order) {
-    const browser = await puppeteer.launch({
+async function launchBrowser() {
+    return puppeteer.launch({
         headless: true,
         executablePath: process.env.CHROME_PATH || undefined,
         args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--no-zygote']
     });
+}
+
+// HTML -> PDF უკვე გახსნილ ბრაუზერში (ერთი ბრაუზერი რამდენიმე ფაილისთვის)
+async function htmlToPdf(browser, html, opts = {}) {
+    const page = await browser.newPage();
     try {
-        const page = await browser.newPage();
         // ფოტოები/ფონტი თუ ვერ ჩაიტვირთა 20 წამში — PDF მაინც იქმნება
-        await page.setContent(orderHtml(order), { waitUntil: 'networkidle0', timeout: 20000 })
+        await page.setContent(html, { waitUntil: 'networkidle0', timeout: 20000 })
             .catch(err => console.warn('PDF: ზოგი რესურსი ვერ ჩაიტვირთა:', err.message));
         await page.evaluate(() => document.fonts && document.fonts.ready).catch(() => {});
-        const footer = `<div style="width:100%;font-size:8px;color:#8A94A6;padding:0 14mm;display:flex;justify-content:space-between;font-family:Arial,sans-serif">
-            <span>gltrade.ge · ${esc(SELLER.email)} · ${esc(SELLER.phone)}</span>
-            <span>${esc(order.orderId)} · <span class="pageNumber"></span>/<span class="totalPages"></span></span></div>`;
         const pdf = await page.pdf({
-            format: 'A4', printBackground: true, displayHeaderFooter: true,
-            headerTemplate: '<div></div>', footerTemplate: footer,
-            margin: { top: '10mm', bottom: '14mm' }
+            format: 'A4', printBackground: true,
+            displayHeaderFooter: !!opts.footer,
+            headerTemplate: '<div></div>', footerTemplate: opts.footer || '<div></div>',
+            margin: opts.margin || { top: '10mm', bottom: '14mm' }
         });
         return Buffer.from(pdf);
     } finally {
-        await browser.close().catch(() => {});
+        await page.close().catch(() => {});
     }
 }
 
-module.exports = { orderHtml, renderOrderPdf, SELLER };
+function orderFooter(order) {
+    return `<div style="width:100%;font-size:8px;color:#8A94A6;padding:0 14mm;display:flex;justify-content:space-between;font-family:Arial,sans-serif">
+            <span>gltrade.ge · ${esc(SELLER.email)} · ${esc(SELLER.phone)}</span>
+            <span>${esc(order.orderId)} · <span class="pageNumber"></span>/<span class="totalPages"></span></span></div>`;
+}
+
+async function renderOrderPdf(order, browser) {
+    const own = !browser;
+    if (own) browser = await launchBrowser();
+    try {
+        return await htmlToPdf(browser, orderHtml(order), { footer: orderFooter(order) });
+    } finally {
+        if (own) await browser.close().catch(() => {});
+    }
+}
+
+module.exports = { orderHtml, renderOrderPdf, launchBrowser, htmlToPdf, SELLER, FALLBACK_FONT_CSS };

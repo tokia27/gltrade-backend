@@ -21,10 +21,11 @@ async function post(body, file) {
     const url = hookUrl() + '?wait=true';
     const payload = { username: 'GLTrade შეკვეთები', allowed_mentions: { parse: [] }, ...body };
     let res;
-    if (file) {
+    const files = file ? (Array.isArray(file) ? file : [file]) : [];
+    if (files.length) {
         const form = new FormData();
         form.append('payload_json', JSON.stringify(payload));
-        form.append('files[0]', new Blob([file.buffer], { type: 'application/pdf' }), file.name);
+        files.forEach((f, i) => form.append(`files[${i}]`, new Blob([f.buffer], { type: f.type || 'application/pdf' }), f.name));
         res = await fetch(url, { method: 'POST', body: form });
     } else {
         res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -86,12 +87,17 @@ async function sendSummary(o) {
     await post({ embeds: [summaryEmbed(o)] });
 }
 
+// files: [{ buffer, name, type }] — Discord-ის ზღვარი სერვერის ბუსტის გარეშე 10 MB
+const LIMIT = 9.5 * 1024 * 1024;
+async function sendFiles(content, files) {
+    const ok = files.filter(f => f && f.buffer && f.buffer.length < LIMIT);
+    if (!ok.length) return false;
+    await post({ content }, ok);
+    return ok.length === files.length;
+}
+
 async function sendPdf(o, pdf, filename) {
-    // Discord-ის ზღვარი სერვერის ბუსტის გარეშე — 10 MB
-    if (pdf && pdf.length < 9.5 * 1024 * 1024) {
-        await post({ content: `📄 შეკვეთა **${md(o.orderId)}** · ${money(o.totalSum)} ₾` }, { buffer: pdf, name: filename });
-        return;
-    }
+    if (pdf && await sendFiles(`📄 შეკვეთა **${md(o.orderId)}** · ${money(o.totalSum)} ₾`, [{ buffer: pdf, name: filename }])) return;
     await sendItems(o, pdf ? 'PDF ძალიან დიდია Discord-ისთვის' : 'PDF ვერ შეიქმნა');
 }
 
@@ -100,4 +106,4 @@ async function sendItems(o, reason) {
     for (const c of itemsText(o)) await post({ content: c });
 }
 
-module.exports = { enabled, sendSummary, sendPdf, sendItems };
+module.exports = { enabled, sendSummary, sendPdf, sendFiles, sendItems, md };

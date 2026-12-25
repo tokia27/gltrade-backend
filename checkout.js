@@ -4,7 +4,9 @@
 //   2) PDF ფაილი სრული ინფორმაციით და ფოტოებით (რამდენიმე წამში)
 //   PDF თუ ვერ შეიქმნა — იგზავნება ძველებური სია ფოტოებით
 // =====================================================================
-const { renderOrderPdf } = require('./order-pdf');
+const { renderOrderPdf, launchBrowser, htmlToPdf, FALLBACK_FONT_CSS } = require('./order-pdf');
+const { buildInvoice, invoiceHtml, invoiceXlsx, fileBase } = require('./invoice');
+const { nextOrderNumber } = require('./counter');
 const discord = require('./discord');
 
 const TG_API = process.env.TELEGRAM_API || 'https://api.telegram.org';
@@ -32,12 +34,11 @@ async function tg(method, payload) {
     return data;
 }
 
-async function tgDocument(buffer, filename, caption) {
+async function tgDocument(buffer, filename, caption, type = 'application/pdf') {
     const form = new FormData();
     form.append('chat_id', process.env.TELEGRAM_CHAT_ID);
-    form.append('caption', caption);
-    form.append('parse_mode', 'HTML');
-    form.append('document', new Blob([buffer], { type: 'application/pdf' }), filename);
+    if (caption) { form.append('caption', caption); form.append('parse_mode', 'HTML'); }
+    form.append('document', new Blob([buffer], { type }), filename);
     const res = await fetch(`${TG_API}/bot${process.env.TELEGRAM_BOT_TOKEN}/sendDocument`, { method: 'POST', body: form });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.ok === false) throw new Error(data.description || `HTTP ${res.status}`);
@@ -126,6 +127,8 @@ async function handleCheckout(req, res) {
         return res.status(400).json({ success: false, message: 'შეკვეთა ცარიელია' });
     }
     const useTg = tgEnabled(), useDc = discord.enabled();
+    // შეკვეთის რიგითი ნომერი (261225-001) — პარალელურად, მომხმარებელს არ აყოვნებს
+    const numberPromise = nextOrderNumber();
     if (!useTg && !useDc) {
         console.error('❌ არც Telegram და არც Discord არ არის მითითებული');
         return res.status(500).json({ success: false, message: 'შეკვეთის მიღება დროებით ვერ ხერხდება' });
@@ -153,19 +156,44 @@ async function handleCheckout(req, res) {
     // მომხმარებელს პასუხი მაშინვე მიდის — PDF-ს ლოდინი არ სჭირდება
     res.status(200).json({ success: true, message: 'შეკვეთა გაიგზავნა!' });
 
-    // 2) PDF ფონურ რეჟიმში — იქმნება ერთხელ, იგზავნება ორივეგან
+    // 2) ფაილები ფონურ რეჟიმში: შეკვეთის PDF + ინვოისი (PDF და Excel)
     const started = Date.now();
-    let pdf = null;
-    try { pdf = await renderOrderPdf(o); }
-    catch (err) { console.error('⚠️ PDF ვერ შეიქმნა:', err.message); }
-    const num = o.orderId.replace(/[^0-9A-Za-z-]/g, '') || 'order';
-    const filename = `GLTrade-order-${num}.pdf`;
+    const num = await numberPromise;
+    const base = fileBase(num, o);
+    const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+    let pdf = null, invPdf = null, invXlsx = null, inv = null;
+    try { inv = buildInvoice(o, num); } catch (e) { console.error('⚠️ ინვოისის მონაცემები ვერ შედგა:', e.message); }
+    let browser = null;
+    try {
+        browser = await launchBrowser();
+        try { pdf = await renderOrderPdf(o, browser); }
+        catch (err) { console.error('⚠️ შეკვეთის PDF ვერ შეიქმნა:', err.message); }
+        if (inv) {
+            try { invPdf = await htmlToPdf(browser, invoiceHtml(inv, FALLBACK_FONT_CSS), { margin: { top: '9mm', bottom: '10mm' } }); }
+            catch (err) { console.error('⚠️ ინვოისის PDF ვერ შეიქმნა:', err.message); }
+        }
+    } catch (err) {
+        console.error('⚠️ ბრაუზერი ვერ გაეშვა:', err.message);
+    } finally {
+        if (browser) await browser.close().catch(() => {});
+    }
+    if (inv) {
+        try { invXlsx = await invoiceXlsx(inv); }
+        catch (err) { console.error('⚠️ ინვოისის Excel ვერ შეიქმნა:', err.message); }
+    }
+    const orderName = `${base}.pdf`;
+    const invoiceFiles = [
+        invPdf && { buffer: invPdf, name: `${base} ინვოისი.pdf`, type: 'application/pdf' },
+        invXlsx && { buffer: invXlsx, name: `${base} ინვოისი.xlsx`, type: XLSX }
+    ].filter(Boolean);
+    const invCaption = inv ? `🧾 ინვოისი ${inv.number} · ${money(inv.total)} ₾` : '';
 
     if (tgOk) {
         try {
             if (!pdf) throw new Error('no pdf');
-            await sendPdfTelegram(o, pdf, filename);
-            console.log(`✅ PDF → Telegram (${o.orderId}, ${Math.round(pdf.length / 1024)} KB, ${Date.now() - started} ms)`);
+            await sendPdfTelegram(o, pdf, orderName);
+            console.log(`✅ PDF → Telegram (${num.code}, ${Math.round(pdf.length / 1024)} KB, ${Date.now() - started} ms)`);
         } catch (err) {
             if (pdf) console.error('⚠️ PDF Telegram-ში ვერ გაიგზავნა:', err.message);
             try {
@@ -173,17 +201,26 @@ async function handleCheckout(req, res) {
                 await sendItemsFallback(o);
             } catch (e2) { console.error('❌ Telegram სათადარიგო გაგზავნაც ვერ მოხერხდა:', e2.message); }
         }
+        for (const [k, f] of invoiceFiles.entries()) {
+            try { await tgDocument(f.buffer, f.name, k === invoiceFiles.length - 1 ? h(invCaption) : '', f.type); }
+            catch (err) { console.error(`⚠️ ${f.name} Telegram-ში ვერ გაიგზავნა:`, err.message); }
+        }
     }
     if (dcOk) {
         try {
-            await discord.sendPdf(o, pdf, filename);
-            console.log(`✅ PDF → Discord (${o.orderId})`);
+            await discord.sendPdf(o, pdf, orderName);
+            console.log(`✅ PDF → Discord (${num.code})`);
         } catch (err) {
             console.error('⚠️ PDF Discord-ში ვერ გაიგზავნა:', err.message);
             try { await discord.sendItems(o, 'PDF ვერ გაიგზავნა'); }
             catch (e2) { console.error('❌ Discord სათადარიგო გაგზავნაც ვერ მოხერხდა:', e2.message); }
         }
+        if (invoiceFiles.length) {
+            try { await discord.sendFiles(discord.md(invCaption), invoiceFiles); }
+            catch (err) { console.error('⚠️ ინვოისი Discord-ში ვერ გაიგზავნა:', err.message); }
+        }
     }
+    if (!invoiceFiles.length) console.error(`❌ ინვოისი ვერ შეიქმნა (${num.code})`);
 }
 
 module.exports = { handleCheckout, normalizeOrder, pickLocation, summaryText, tbilisiDate };
