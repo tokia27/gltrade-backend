@@ -50,7 +50,6 @@ function summaryEmbed(o) {
     }
     if (o.email) lines.push(`✉️ ${md(o.email)}`);
     lines.push(`📍 **მისამართი:** ${md(o.address)}`);
-    if (o.location) lines.push(`🗺️ [ლოკაცია Google Maps-ზე](${o.location.link})`);
     lines.push('');
     lines.push(`📦 ${o.cart.length} დასახელება · ${o.cart.reduce((s, it) => s + qtyOf(it), 0)} ერთეული`);
     lines.push(`💰 **სულ: ${money(o.totalSum)} ₾**`);
@@ -60,6 +59,10 @@ function summaryEmbed(o) {
         title: `🛍️ ახალი შეკვეთა ${String(o.orderId).slice(0, 200)}`,
         description: lines.join('\n').slice(0, 4000),
         color: 0xD9480F,
+        ...(o.location ? {
+            url: o.location.link,
+            fields: [{ name: '📍 მიტანის ლოკაცია', value: `**[🗺️ რუკაზე გახსნა](${o.location.link})**\n${o.location.lat}, ${o.location.lng}` }]
+        } : {}),
         footer: { text: o.date ? String(o.date) : '' }
     };
 }
